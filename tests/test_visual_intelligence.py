@@ -64,6 +64,23 @@ class RegionTests(unittest.TestCase):
         self.assertEqual(split_spoken_relation('truckbehind'),'truck behind')
         self.assertEqual(split_spoken_relation('carpet'),'carpet')
 
+    @patch('geo_areas.areas', return_value=None)
+    def test_spoken_layout(self, _):
+        memory = SimpleNamespace(previous={}, pending={}, slots={}, awaiting=False)
+        state = dict(photos=[dict(id='a', address='Near D Group Employees Layout'),
+                             dict(id='b', address='Near B Group Layout')], clients=[], sites=[])
+        def search(q, allowed, **kwargs):
+            return [dict(id=k, score=None) for k in sorted(allowed)]
+        def ask(q):
+            return route(q, state, memory, {'voice': True}, search)
+        for q in ['photos in DEGROUP layout', 'D group layout', 'show dee group layout photos',
+                  'show plots in D group layout', 'images of D-group layout',
+                  'photo near D group layout with blue car']:
+            self.assertEqual([p['id'] for p in ask(q)['photos']], ['a'], q)
+        self.assertFalse(ask('photos in Z group layout')['photos'])
+        self.assertIsNone(ask('show sold plots in D group layout'))
+        self.assertIsNone(ask('schedule a meeting in D group layout'))
+
     def test_scope(self):
         memory=SimpleNamespace(previous={},pending={},slots={},awaiting=False)
         yesterday=dt.datetime.now(IST)-dt.timedelta(days=1)

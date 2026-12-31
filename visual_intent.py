@@ -68,6 +68,21 @@ def nearby(pool, point, radius):
             distance(p['geo']['display'], point) <= radius]
 
 
+def layout_query(q, photos):
+    # Speech recognizers join the initial to "group" and omit "Employees".
+    layout = r'\b(?:d|de|dee)\s*group(?: employees?)? layout\b'
+    if not re.search(layout, q):
+        return q
+    name = 'd group employees layout'
+    if not any(name in fold(p.get(field) or '') for p in photos for field in ('address','area')):
+        return q
+    q = re.sub(layout, name, q)
+    if re.fullmatch(r'(?:(?:show(?: me)?|find|search(?: for)?) )?(?:the )?'+name, q):
+        return 'photos in '+name
+    q = re.sub(name+r' ('+MEDIA+r'|'+PROPERTY+r')\b', r'\1 in '+name, q)
+    return re.sub(r'\b('+MEDIA+r'|'+PROPERTY+r') (?:of )?(?:the )?'+name, r'\1 in '+name, q)
+
+
 def route(raw, state, memory, ctx, rank):
     q = normalize(raw)
     def has(pattern):
@@ -75,6 +90,7 @@ def route(raw, state, memory, ctx, rank):
     q = re.sub(r'\b(?:upload|uploading)\b', 'uploaded', q)
     if has(EXTERNAL) or memory.pending or memory.slots or memory.awaiting or not state['photos']:
         return
+    q = layout_query(q, state['photos'])
     if has(r'(?:photo|picture|image|site|plot) (?:number |no )?\d+|only|similar|another|these|those'):
         return
     media = has(MEDIA)
@@ -89,7 +105,8 @@ def route(raw, state, memory, ctx, rank):
             return dict(kind='visual', photos=[dict(id=previous['id'],score=None)],
                         text=previous.get('address') or 'Location unverified.')
     dated = bool(has('uploaded|taken|captured'))
-    if not feature and not (media and has('in|near|around|uploaded|captured|taken') or dated and has(PROPERTY)):
+    layout_property = has(PROPERTY) and has('d group employees layout') and not has('sold|reserved|available|unsold')
+    if not feature and not (media and has('in|near|around|at|from|uploaded|captured|taken') or dated and has(PROPERTY) or layout_property):
         return
     if has(r'who|clients?|customers?|buyers?') and not has(PROPERTY+'|'+MEDIA):
         return
