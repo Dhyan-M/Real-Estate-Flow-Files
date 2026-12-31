@@ -15,7 +15,8 @@ class LazySession:
 clip=LazySession('vision_model_quantized')
 text=LazySession('text_model_quantized')
 det=LazySession('detr')
-INDEX_VERSION='clip-vit-b32-five-crops-v1'
+COMPATIBLE_INDEXES = (None, 'clip-vit-b32-five-crops-v1', 'clip-vit-b32-adaptive-v3')
+INDEX_VERSION=COMPATIBLE_INDEXES[-1]
 with open('models/detr.json',encoding='utf8') as label_file:
  labels=json.load(label_file)['id2label']
 tok=Tokenizer.from_file('models/tokenizer.json')
@@ -63,6 +64,7 @@ def road_score(v):
  return .5 if road is None else float(np.clip(np.asarray(v)@road['w']+road['b'],0,1))
 def regions(im):
  w,h=im.size
+ if min(w,h)<4:return [vector(im).tolist() for _ in range(4)]
  return [vector(im.crop((int(w*x),int(h*y),int(w*(x+.65)),int(h*(y+.65))))).round(6).tolist() for x,y in [(0,0),(.35,0),(0,.35),(.35,.35)]]
 def index(im):
  vec,tags,_=index_details(im)

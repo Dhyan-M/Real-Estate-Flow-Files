@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "indexVersion": "clip-vit-b32-five-crops-v1",
+  "indexVersion": "clip-vit-b32-adaptive-v3",
   "provenance": "Original user-provided review export; upstream revisions were not recorded. Preserve attribution in README.md and models/language/MODEL_CARD.",
   "weights": {
     "detr.onnx": "cae09a307ed9247da7e2ce8bcf81522a6817f1ea2e82b9c4dde59f5964b62b4f",

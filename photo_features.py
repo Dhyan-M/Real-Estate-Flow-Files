@@ -10,12 +10,9 @@ import subprocess
 import numpy as np
 from PIL import Image
 
-VERSION = "flow-regions-3.1"
+VERSION = "flow-regions-4.2"
 ROOT = Path(__file__).resolve().parent
-COLOURS = ("black", "gray", "white", "red", "orange", "yellow", "green", "blue", "purple", "pink", "brown")
-# Pixel palette, not an object classifier. Exclude ambiguous or mixed boxes.
-PALETTE = np.array([(24,24,24),(138,138,138),(236,236,236),(195,36,39),(220,107,30),
-                    (226,199,46),(57,131,61),(47,97,184),(117,65,146),(222,126,164),(123,76,43)], dtype=float)
+from region_features import COLOURS, palette, position, windows, hypotheses
 SCENES = {
     "surface": ("paved road","unpaved road","rocky terrain","muddy ground","red soil","grass","water body"),
     "vegetation": ("dense vegetation","sparse vegetation","coconut trees","bushes","open field"),
@@ -45,7 +42,7 @@ def ocr(image: Image.Image) -> dict:
             box = row["bbox"]
             # Reject likely date/GPS overlays and footer branding before persisting or matching.
             if (row["confidence"] < 55 or len(text)<2 or
-                re.search(r"flowfiles|gps|latitude|longitude|\d{1,4}[:/-]\d\d[:/-]\d{1,4}|\d{1,3}\.\d{4,}|\d\d?:\d\d",text,re.I)):
+                re.search(r"@|(?:\d[ \-()]*){8,}|flowfiles|gps|latitude|longitude|\d{1,4}[:/-]\d\d[:/-]\d{1,4}|\d{1,3}\.\d{4,}|\d\d?:\d\d",text,re.I)):
                 continue
             result['lines'].append(dict(text=text, quality=round(row['confidence']),
                 rect=[round(box[k]/dim,4) for k,dim in zip(('x0','y0','x1','y1'),thumb.size*2)]))
@@ -55,16 +52,8 @@ def ocr(image: Image.Image) -> dict:
     return result
 
 def colour(image, rect):
-    x,y,u,v = rect
-    dx,dy = (u-x)*.2,(v-y)*.2
-    crop = image.crop((int((x+dx)*image.width),int((y+dy)*image.height),
-                       int((u-dx)*image.width),int((v-dy)*image.height)))
-    if min(crop.size)<4:
-        return None
-    px = np.asarray(crop.resize((25,25)),dtype=float).reshape(-1,3)
-    ids = ((px[:,None]-PALETTE)**2).sum(2).argmin(1)
-    counts = np.bincount(ids)
-    return COLOURS[counts.argmax()] if counts.max()>len(px)/2 else None
+    choices = palette(image, rect, True)
+    return choices[0]['name'] if choices else None
 
 def scene_hints(vector):
     """Contrast descriptors against a generic view. Always tentative, never detections."""
@@ -80,6 +69,7 @@ def scene_hints(vector):
     return hints
 
 def describe(im, vector, detections, progress=lambda _:None):
+    progress("Extracting object colours")
     objects = []
     for d in detections[:40]:
         x,y,w,h = d['box']
@@ -87,13 +77,37 @@ def describe(im, vector, detections, progress=lambda _:None):
         if rect[2]<=rect[0] or rect[3]<=rect[1]:
             continue
         side = 'left' if x<1/3 else 'right' if x>2/3 else 'centre'
-        objects.append(dict(label=d['label'], side=side, rect=rect, colour=colour(im,rect),
+        samples = palette(im, rect, True)
+        objects.append(dict(label=d['label'], side=side, rect=rect, colours=samples,
+                            colour=samples[0]['name'] if samples else None,
+                            area=round((rect[2]-rect[0])*(rect[3]-rect[1]), 5),
+                            band=position(rect)[1], clipped=min(*rect[:2],1-rect[2],1-rect[3]) < .01,
                             source='DETR', modelScore=d['confidence']))
     objects.sort(key=lambda d:-d['modelScore'])
-    return summarize(objects,vector,im,progress)
+    progress("Encoding scene and regions")
+    vectors, regions = windows(im, objects)
+    progress("Comparing regional scene features")
+    hints = hypotheses(vectors, regions)
+    features = summarize(objects, vector, im, progress, regional=hints)
+    features['regions'] = regions
+    features['patches'] = [dict(colour=r['focus'],side=r['side'],band=r['band'])
+                           for r in regions if r['kind']=='colour']
+    features['vectorOffset'] = 4
+    features['relations'] = []
+    for i, a in enumerate(objects[:12]):
+        x, y, r, b = a['rect']
+        for j, other in enumerate(objects[:i]):
+            u, v, s, t = other['rect']
+            relations = [k for k, ok in [('left of', r<=u), ('right of', x>=s),
+                         ('above', b<=v), ('below', y>=t),
+                         ('near in image', np.hypot(max(0,x-s,u-r),max(0,y-t,v-b)) <= max(r-x,b-y,s-u,t-v))]
+                         if ok]
+            if relations:
+                features['relations'].append(dict(subject=i, reference=j, relations=relations))
+    return features, vectors
 
-def summarize(objects,vector,im=None,progress=lambda _:None,previous_ocr=None):
-    hints = scene_hints(np.asarray(vector))
+def summarize(objects,vector,im=None,progress=lambda _:None,previous_ocr=None,regional=None):
+    hints = regional if regional is not None else scene_hints(np.asarray(vector))
     names = list(dict.fromkeys(d['label'] for d in objects))
     summary = 'Detected: '+', '.join(names)+'.' if names else 'No clear object detections.'
     details = []
@@ -101,15 +115,15 @@ def summarize(objects,vector,im=None,progress=lambda _:None,previous_ocr=None):
         x,y,r,b=d['rect']
         band='upper' if y+b<.67 else 'lower' if y+b>1.33 else 'middle'
         details.append(f"{d['label'].capitalize()} in the {band} {d['side']} of the image" +
-                       (f" with {d['colour']} central pixels" if d['colour'] else ''))
+                       (f" with {d['colour']} colour estimate" if d['colour'] else ''))
     if len(objects)>1:
         a,b=objects[:2]
         if a['rect'][2]<b['rect'][0] or b['rect'][2]<a['rect'][0]:
             left,right=sorted([a,b],key=lambda x:x['rect'][0])
             details.append(f"The {left['label']} lies left of the {right['label']} in the image")
     if hints:
-        details.append("Possible scene features: "+', '.join(h['label'] for h in hints))
-    progress('Reading visible text')
+        details.append("Possible scene features include "+', '.join(h['label'] for h in hints[:4]))
+    if previous_ocr is None and languages(): progress('Reading visible text')
     return dict(version=VERSION, extracted=dt.datetime.now(dt.timezone.utc).isoformat(),
                 summary=summary, detail=('. '.join(details)+'.') if details else summary, objects=objects, hints=hints,
                 uncertainty="Colour samples include background. Depth, actions and absence are unverified.",
@@ -119,8 +133,11 @@ def extract(im, progress=lambda _:None):
     import vision
     progress('Detecting objects')
     vec,tags,detections = vision.index_details(im)
-    progress('Encoding scene and regions')
-    regions = vision.regions(im)
-    features = describe(im,vec,detections,progress)
+    features, regions = describe(im,vec,detections,progress)
+    # Preserve the trained centre-crop head and the original semantic agreement test.
+    # The adaptive windows include a padded, edge-preserving full frame.
+    regions = vision.regions(im) + regions
+    if len(vec)!=512 or not np.isfinite([vec, *regions]).all():
+        raise ValueError('Invalid visual embedding')
     return vec,dict(objects=tags,detections=detections,indexVersion=vision.INDEX_VERSION,
                     regions=regions,features=features)

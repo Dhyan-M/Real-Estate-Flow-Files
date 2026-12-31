@@ -42,7 +42,7 @@ def get():
    e['syncStatus']='Managed by another user'
  for c in s['clients']:c['stage']=stage(s,c['id'])
  with lock:
-  metadata=[with_features(json.loads(x)) for x, in db.execute("select json_remove(meta,'$.regions') from photos order by rowid desc")]
+  metadata=photo_rows()
   geo_store.decorate(db,s['sites'],metadata)
  with lock:s.update(projects=ledger.records(db),assistantVersion=6,cloudReady=openai_tools.ready(),cloudStatus=openai_tools.cloud_budget.status(),deploymentMode=os.getenv('FLOW_MODE','demo'))
  return dict(**s,photos=metadata,google=os.getenv('GOOGLE_CLIENT_ID',''),maps=os.getenv('GOOGLE_MAPS_BROWSER_KEY',''))
@@ -228,6 +228,7 @@ def add(file:UploadFile,info:str=Form()):
   elif m['evidence'].get('manual'):m['address']='Manual location'
   elif m['evidence'].get('capture'):m['address']='Photo location'
   else:m['address']='Location unverified'
+ m['uploadedAt']=dt.datetime.now(dt.timezone.utc).isoformat()
  return jobs.submit(raw,m)
 @app.get('/api/job/{key}')
 def job(key:str,detail:bool=False):
@@ -274,7 +275,7 @@ def rank_photos(q,allowed=None,use_notes=True,all_scores=False,legacy=False):
  s=state()
  q=q.lower().strip()
  photos=[(m,v) for m,v in rows() if allowed is None or m['id'] in allowed]
- if any(m.get('indexVersion') not in (None,vision.INDEX_VERSION) for m,v in photos):raise HTTPException(409,'Photo index version differs. Preserve the current database and reindex on a copy.')
+ if any(m.get('indexVersion') not in vision.COMPATIBLE_INDEXES for m,v in photos):raise HTTPException(409,'Photo index version differs. Preserve the current database and reindex on a copy.')
  sites={t['id']:t for t in s['sites']}
  for m,v in photos:
   sites.setdefault(m['site'],dict(id=m['site'],status='Unverified',client='',name=m['address']))

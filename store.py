@@ -57,7 +57,7 @@ def cached_features():
  try:
   cache=json.loads(Path('visual-index/features.json').read_text(encoding='utf8'))
   from photo_features import VERSION
-  return {k:v for k,v in cache.items() if isinstance(v,dict) and v.get('version')==VERSION}
+  return {k:v for k,v in cache.items() if isinstance(v,dict) and v.get('version') in ('flow-regions-3.1',VERSION)}
  except (OSError,ValueError,AttributeError):return {}
 
 _enrichment=cached_features()
@@ -66,10 +66,52 @@ def with_features(meta):
   meta['features']=_enrichment[meta['id']]
  return meta
 
+def load_visual_bundle():
+ if root.resolve()!=(Path(__file__).resolve().parent/'storage').resolve():return {}
+ path=Path('visual-index/active.json')
+ if not path.exists():return {}
+ from photo_features import VERSION
+ import vision
+ bundle=json.loads(path.read_bytes())
+ if bundle['version']!=VERSION or bundle['indexVersion']!=vision.INDEX_VERSION:
+  raise RuntimeError('Incompatible visual bundle. Roll back or rebuild the index.')
+ return bundle['records']
+
+_bundle=load_visual_bundle()
+_snapshot=None
+
+def photo_rows(include_vectors=False):
+ # Cache decoding, never the live geo/parcel projection. Another connection
+ # changes data_version. Local writes change total_changes, including uploads.
+ global _snapshot
+ import copy
+ with lock:
+  token=(db,db.total_changes,db.execute('pragma data_version').fetchone()[0])
+  if not _snapshot or _snapshot[0]!=token:
+   records=[]
+   for raw,vec in db.execute('select meta,vec from photos order by rowid desc'):
+    meta=with_features(json.loads(raw))
+    override=_bundle.get(meta['id'])
+    if override and meta.get('features',{}).get('version')!=override['features']['version']:
+     meta.update({k:v for k,v in override.items() if k!='vec'})
+     vector=override['vec']
+    else:vector=json.loads(vec)
+    regions=meta.pop('regions',None)
+    records.append((meta,vector,regions))
+   _snapshot=token,records
+  result=[]
+  for meta,v,regions in _snapshot[1]:
+   row=copy.deepcopy(meta)
+   if include_vectors:
+    if regions:row['regions']=regions
+    result.append((row,v))
+   else:result.append(row)
+  return result
+
 def rows():
  import geo_store
  with lock:
-  data=[(with_features(json.loads(m)),json.loads(v)) for m,v in db.execute('select meta,vec from photos order by rowid desc')]
+  data=photo_rows(True)
   geo_store.project_photos(db,[p for p,v in data],{s['id'] for s in state()['sites']})
   return data
 def migrate():
