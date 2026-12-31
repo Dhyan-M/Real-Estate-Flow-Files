@@ -62,7 +62,12 @@ try {
   const submit=()=>p.getByRole("button",{name:/Save & index/}).click();
   const readings=()=>p.evaluate(()=>window.readings);
   const choose=async(index,folder=false,photo=null)=>{
-    await p.getByTitle(folder?"Upload folder":"Add photograph",{exact:true}).click();
+    if (folder) {
+      await p.locator(".workTools summary").click();
+      await p.locator(".workToolsMenu").getByRole("button", {name:"Upload folder", exact:true}).click();
+    } else {
+      await p.getByTitle("Add photograph",{exact:true}).click();
+    }
     assert.equal(await toggle.isChecked(),false);
     const files=await p.evaluate(({index,folder})=>Array.from({length:folder?2:1},(_,n)=>{
       const c=document.createElement("canvas");

@@ -53,6 +53,8 @@ try {
   await p.locator(".reel button").first().hover();
   await p.locator(".refPoint.match").first().waitFor();
   assert.equal(await p.locator(".refPoint.match").count(), 1);
+  await p.locator(".shell-nav").getByRole("button",{name:"Clients",exact:true}).click();
+  await p.locator("aside.left.visible").waitFor();
   await title("Confirmed clients");
   assert.ok((await p.locator(".people .client").count()) > 0);
   assert.equal(
@@ -60,6 +62,8 @@ try {
     await p.locator(".people .client").filter({ hasText: "Confirmed" }).count(),
   );
   await title("All clients");
+  await p.locator(".shell-nav").getByRole("button",{name:"Map",exact:true}).click();
+  await p.locator("aside.left").waitFor({state:"hidden"});
   await title("Next photos");
   await p.waitForFunction(
     () => document.querySelector(".reel").scrollLeft > 50,

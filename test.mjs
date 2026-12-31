@@ -49,8 +49,13 @@ try {
     if (!r.url().includes("tile/")) console.log(r.url(), r.failure());
   });
   const click = (t) => p.getByText(t, { exact: true }).first().click();
+  const panel = async (name) => {
+    const tab = p.locator(".shell-nav").getByRole("button", {name, exact:true});
+    if ((await tab.getAttribute("aria-pressed")) !== "true") await tab.click();
+    assert.equal(await tab.getAttribute("aria-pressed"),"true");
+  };
   const title = (t) => p.getByTitle(t, { exact: true }).first().click();
-  await p.goto(url);
+  await p.goto(url, { waitUntil: "domcontentloaded", timeout: 30000 });
   await click("Explore demo account");
   await p.waitForTimeout(4200);
   await p.screenshot({ path: "tmp/desk.png" });
@@ -128,6 +133,7 @@ try {
   await question("what is the status of Nisha Menon");
   assert.match(await p.locator(".answerBox").innerText(), /Nisha Menon/);
   await title("Close"); await p.locator("article").waitFor({state:"hidden"});
+  await panel("Clients");
   await p.locator(".left .filter input").fill("Karthik");
   await p.locator(".left .client").first().click();
   await p.locator(".profileLine").getByText("Confirmed").waitFor();
@@ -138,15 +144,18 @@ try {
     "PASS audio started, both example questions, second client, status on profile",
   );
 
+  await panel("Clients");
   await click("Aditi Rao");
   await click("Edit");
   await p.locator("textarea").fill("Confirmed");
   await click("Save changes");
   await p.locator("article").waitFor({ state: "hidden" });
-  await p.reload();
+  await p.reload({ waitUntil: "domcontentloaded", timeout: 30000 });
+  await panel("Clients");
   await click("Aditi Rao");
   await p.getByText("Confirmed").first().waitFor();
   await title("Close"); await p.locator("article").waitFor({state:"hidden"});
+  await panel("Calendar");
   await title("Schedule meeting");
   await p.locator("article select").first().selectOption("1");
   await p.locator("article input").first().fill("Smoke meeting");
@@ -179,6 +188,7 @@ try {
   p.once("dialog", (d) => d.accept());
   await click("Delete");
   await p.locator("article").waitFor({ state: "hidden" });
+  await panel("Map");
   await p.fill(
     "#query",
     "Show me empty plots containing a large tree and a paved road",
