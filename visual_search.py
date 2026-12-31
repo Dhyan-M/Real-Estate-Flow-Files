@@ -2,6 +2,8 @@
 from __future__ import annotations
 from dataclasses import dataclass, field
 from difflib import get_close_matches
+from functools import lru_cache
+from region_features import affinity, POSITIONS
 import itertools
 import re
 import unicodedata
@@ -17,22 +19,48 @@ ALIASES = {'stairs':'staircase','apartments':'apartment','grey':'gray','reddish'
            'water thank':'water tank','coco nut':'coconut','sign board':'signboard',
            'vacant plot':'empty plot','empty site':'empty plot','electricity pole':'electric pole',
            'on the left':'left','on the right':'right','left side':'left','right side':'right'}
+ALIASES.update({
+    'adjacent to':'beside', 'alongside':'beside', 'in the foreground':'bottom', 'in the background':'top',
+    'on the top':'top', 'at the bottom':'bottom', 'center':'centre', 'turquoise':'teal', 'cyan':'teal',
+    'greenish':'green', 'bluish':'blue', 'navy':'dark blue', 'charcoal':'dark gray', 'sky blue':'light blue',
+    'fencing':'fence', 'netting':'mesh', 'net':'mesh', 'wire mesh':'mesh', 'barrier':'fence',
+    'perimeter':'boundary', 'dirt':'soil', 'bare earth':'soil', 'vacant land':'empty plot',
+    'vacant site':'empty plot', 'open land':'empty plot', 'empty land':'empty plot', 'vacant lot':'empty plot',
+    'empty lot':'empty plot','automobiles':'cars','motor car':'car','lorry':'truck','bike':'motorcycle',
+    'gaadi':'vehicle','gadi':'vehicle','neela':'blue','neeli':'blue','hara':'green','hari':'green',
+    'नीली':'blue','नीला':'blue','हरी':'green','हरा':'green','कार':'car','गाड़ी':'vehicle','बाड़':'fence',
+    'जमीन':'land','दिखाओ':'show','मुझे':'me','फोटो':'photo','के पास':'near','वाली':'with',
+    'ನೀಲಿ':'blue','ಹಸಿರು':'green','ಕಾರು':'car','ಬೇಲಿ':'fence','ಫೋಟೋ':'photo','ತೋರಿಸಿ':'show',
+})
+SCENE_GROUPS = {
+    'boundary': {'wall','compound wall','concrete wall','brick wall','mesh fence','wire fence','wooden fence','fence'},
+    'fence': {'mesh fence','wire fence','wooden fence','fenced plot','fence'},
+    'mesh': {'mesh fence','wire fence','mesh'}, 'mesh fence': {'mesh fence','wire fence'},
+    'wall': {'compound wall','concrete wall','brick wall','wall'},
+    'compound wall': {'concrete wall','brick wall','compound wall'},
+    'building': {'house','apartment','building','independent house','unfinished building'},
+    'house': {'house','independent house'}, 'soil': {'exposed soil','red soil','muddy ground','soil'},
+    'pole': {'utility pole','electric pole','street light'}, 'construction': {'building site','construction site'},
+}
 VOCAB = set('scooter balloon motorcycle vehicle bicycle excavator signboard helicopter construction entrance'.split())
+VOCAB.update(' '.join(SCENE_GROUPS).split() + list(COLOURS))
 VOCAB.update(' '.join(itertools.chain.from_iterable(SCENES.values())).split())
-GROUPS = {'vehicle':{'car','truck','bus','motorcycle','scooter'},'animal':{'cat','dog','horse','cow','bird','sheep'}}
+GROUPS = {'vehicle':{'car','truck','bus','motorcycle','scooter','bicycle','van','tractor','rickshaw'},'animal':{'cat','dog','horse','cow','bird','sheep'}}
 NEG = r'but without|and without|but no|and no|without|except|exclude|excluding|not|no'
-FILL = r"show|find|give|only|me|who|whose|which|was|is|client|associated|plots?|images?|ones?|linked|to|remember|recall|seeing|there|where|had|seen|could|look|up|pull|showing|shows|featuring|land|lot|by|can|you|i|saw|landmarks?|the|sites?|property|properties|all|that|has|containing|contains|photos?|photographs?|pictures?|of|a|an|in|for|my|please|having|visible|with|are|were|but"
+FILL = r"it|them|out|colour|color|coloured|colored|parked|nearby|uploaded|surrounded|around|along|at|did|we|just|show|find|give|only|me|who|whose|which|was|is|client|associated|plots?|images?|ones?|linked|to|remember|recall|seeing|there|where|had|seen|could|look|up|pull|showing|shows|featuring|land|lot|by|can|you|i|saw|landmarks?|the|sites?|property|properties|all|that|has|containing|contains|photos?|photographs?|pictures?|of|a|an|in|for|my|please|having|visible|with|are|were|but"
 
+@lru_cache(1024)
 def normalize(text: str) -> str:
     text = unicodedata.normalize('NFKC',text).casefold()
     text = re.sub(r"""[?!.:"'–-]"""," ",text)
     for key, value in ALIASES.items():
-        text = re.sub(r'\b'+key+r'\b',value,text)
+        text = re.sub(r'(?<![\w\u0900-\u097f\u0c80-\u0cff])'+re.escape(key)+r'(?![\w\u0900-\u097f\u0c80-\u0cff])',value,text)
     return ' '.join(text.split())
 
 def singular(word):
     return word[:-1] if word.endswith('s') and not word.endswith(('ss','us','is')) else word
 
+@lru_cache(1024)
 def phrase(s):
     s = re.sub(r'\bempty plot[s]?\b','emptyplot',s)
     s = re.sub(r'\b(?:'+FILL+r')\b',' ',s).replace('emptyplot','empty plot')
@@ -42,7 +70,7 @@ def phrase(s):
         if len(word)>=6 and word.isascii() and word not in VOCAB:
             word = next(iter(get_close_matches(word,VOCAB,n=1,cutoff=.86)),word)
         words.append(word)
-    return ' '.join(words)
+    return ' '.join(words).replace('mesh mesh','mesh')
 
 @dataclass
 class Plan:
@@ -122,8 +150,10 @@ def parse(text: str) -> Plan:
     q = re.sub(r'\b(?:your|our) (?=(?:photos?|pictures?|images?|photographs?|sites?|plots?|properties|property)\b)', '', q)
     if describes_scene(q):
         q = PLOT_REFERENCE.sub("", q)
+    q = re.sub(r'\b(?:that|which)?\s*(?:i |we )?(?:have )?uploaded\b', ' ', q)
+    q = re.sub(r'\b(?:beside|behind|near|in front of|next to) (?:the )?(?:site|plot|property|it|them)\b', ' ', q)
     q = re.sub(r'\bempty plots?\b','emptyplot',q)
-    q = re.sub(r'\b(?:with|containing|featuring|showing)\b', ' and ',q)
+    q = re.sub(r'\b(?:with|containing|featuring|showing|surrounded by|having)\b', ' and ',q)
     q = re.sub(r'\bbetween (.+?) and ',r'between \1 & ',q)
     if re.search(r'\b(?:plot|property|site) opposite\b',q):
         plan.relations.append(('opposite','viewpoint','subject'))
@@ -172,39 +202,90 @@ def ocr_hit(term, lines):
             return line['text']
     return None
 
-def assess(meta, plan, notes=True):
+def assess(meta, plan, notes=True, rarity=None):
     f = meta.get('features',{})
     objs = f.get('objects',[])
     tags = {singular(x.lower()) for x in meta.get('objects',[])}
-    hints = {h['label'] for h in f.get('hints',[])}
+    hints = f.get('hints',[])
+    regions = f.get('regions',[])
+    weights, contradictions = {}, set()
     note = phrase(normalize(meta.get('landmark',''))) if notes else ''
     hits, missing, boxes, direct = [], [], {}, set()
     blocked = False
     def evidence(term):
         words = term.split()
         colours = [w for w in words if w in COLOURS]
-        side = next((w for w in words if w in ('left','right')),None)
-        noun = ' '.join(w for w in words if w not in colours and w!=side)
+        side = next((w for w in words if w in POSITIONS),None)
+        tone = next((w for w in words if w in ('dark','light') and colours), None)
+        noun = ' '.join(w for w in words if w not in colours and w not in (side, tone))
         labels = GROUPS.get(noun,{noun})
-        boxes[term] = [o for o in objs if o['label'] in labels and (not side or o['side']==side)
-                       and (not colours or colours==[o.get('colour')])]
+        detected = [o for o in objs if o['label'] in labels]
+        def located(o):
+            return not side or side in (o.get('side'), o.get('band'))
+        def colour_fit(o):
+            if not colours:
+                return 1.
+            samples = o.get('colours') or [dict(name=o.get('colour'))]
+            def fit(w, i, sample):
+                strength = 1 if i==0 else .6 if sample.get('fraction',0) >= .2 else 0
+                if tone and sample.get('tone') != tone:
+                    strength *= .75
+                return affinity(w,sample['name'])*strength
+            return min(max(fit(w,i,d) for i,d in enumerate(samples)) for w in colours)
+        boxes[term] = [o for o in detected if located(o) and colour_fit(o)>0]
         if boxes[term]:
-            if colours:
-                missing.append('Object colour inferred from central pixels: '+term)
+            fit = max(map(colour_fit, boxes[term]))
+            weights[term] = 1. + .45*fit if colours else 1.
             direct.add(term)
+            if colours:
+                missing.append(('Approximate shade or secondary colour: ' if fit < 1 else 'Estimated object colour: ')+term)
             return 'DETR region: '+term
+        if detected and (side or colours):
+            contradictions.add(term)
         text = ocr_hit(term,f.get('ocr',{}).get('lines',[]))
         if text:
+            weights[term] = 1.1
             return 'Visible text candidate: '+text
         if note and all(w in {singular(t) for t in note.split()} for w in words):
+            weights[term] = 1.1
             return 'Manual landmark: '+term
         if noun.split() and not side and not colours and noun.split()[-1] in {o['label'] for o in objs}:
             missing.append('Modifier: '+term)
             return 'Detected object: '+noun.split()[-1]
-        if term in tags or noun in GROUPS and tags.intersection(labels) and not colours and not side:
+        if not colours and not side and (term in tags or noun in GROUPS and tags.intersection(labels)):
+            weights[term] = .65
             return 'Image tag: '+term
-        if term in {phrase(normalize(h)) for h in hints}:
-            return 'Scene hypothesis: '+term
+        candidates = []
+        for h in hints:
+            label = phrase(normalize(h['label']))
+            if label not in SCENE_GROUPS.get(noun, {noun}):
+                continue
+            idx = h.get('region')
+            window = regions[idx] if isinstance(idx,int) and 0<=idx<len(regions) else {}
+            if not located(window):
+                continue
+            if colours:
+                samples = window.get('palette', [])
+                match = min(max((affinity(c,d['name'])*min(1,d['fraction']/.15)
+                                 for d in samples),default=0) for c in colours)
+                if not match:
+                    continue
+                # Prefer a compact colour patch on the same side as the semantic crop.
+                support = max((affinity(c,r.get('focus')) * (rarity or {}).get(r['focus'],1.)
+                               for c in colours for r in regions
+                               if r.get('kind')=='colour' and r['side']==window.get('side')),default=0)
+                strength = .35 + .25*match + .35*support
+                if h.get('group') == 'equipment' and (not support or window.get('kind') != 'colour'):
+                    continue
+            else:
+                strength = .5
+            candidates.append((strength, h['label'], window.get('side','')))
+        if candidates:
+            weight, label, where = max(candidates)
+            weights[term] = round(weight, 4)
+            if colours:
+                missing.append('Region colour only. Verify it belongs to '+term)
+            return ('Scene hypothesis: '+label+' '+where+' ('+term+')').strip()
         return None
     for group in plan.required:
         found = [evidence(term) for term in group]
@@ -235,11 +316,13 @@ def assess(meta, plan, notes=True):
            for x1,y1,x2,y2 in [obj['rect']]]
     return dict(matched=hits,unverified=missing,conflict=blocked,regionArea=max(areas,default=0),
                 relationshipVerified=bool(plan.relations) and not any('relation:' in x for x in missing),
-                direct=bool(direct),calibrated=False)
+                direct=bool(direct),calibrated=False,components=weights,contradictions=sorted(contradictions))
 
 def rank(q, photos, use_notes=True):
     import vision
     _, uploads = upload_query(q)
+    if not photos:
+        return []
     if uploads:
         photos = [(m, v) for m, v in photos if not m.get('ref')]
         if not photos:
@@ -257,42 +340,103 @@ def rank(q, photos, use_notes=True):
     # A single open-ended concept may have no corresponding detector class.
     # Require a development-set semantic floor AND agreement on the best image
     # between the complete frame and the multi-view ranking. Never a strong match.
+    rarity = {}
+    if len(photos)>=12:
+        from collections import Counter
+        counts = Counter(c for m,_ in photos for c in {r['focus'] for r in
+                         m.get('features',{}).get('regions',[]) if r['kind']=='colour'})
+        rarity = {c:min(3.,float(np.log((len(photos)+1)/(1+n)))) for c,n in counts.items()}
     semantic = {}
+    neighbours = {}
     if scores is not None and len(photos)>1:
         frame = np.asarray([v for m,v in photos]) @ np.stack([vision.embed(t) for t in terms]).T
+        # A padded crop can hide texture cues. Keep the original multi-view
+        # comparison as an independent vote for open-vocabulary searches.
+        classic = vision.similarity([(dict(regions=m.get('regions',[])[:4]),v) for m,v in photos],terms)
         for col,term in enumerate(terms):
+            best = int(frame[:,col].argmax())
+            if (classic[best,col]>=.18 and best==classic[:,col].argmax() and
+                classic[best,col]>np.median(classic[:,col]) and
+                not re.search(r'\b(?:number|text|left|right|\d+)\b',term)):
+                semantic[term]=best
             best = int(scores[:,col].argmax())
             if (scores[best,col] >= .18 and best==frame[:,col].argmax()
                     and scores[best,col]>np.median(scores[:,col])
                     and not re.search(r'\b(?:number|text|left|right|\d+)\b',term)):
                 semantic[term]=best
+        # The best frame and best region often differ. Compare the complete
+        # description against both views and require agreement near the top,
+        # above the gallery background. Keep these results in the review tier.
+        words = set(' '.join(terms).split())
+        if (len(words)>=2 and not plan.excluded and not words.intersection(POSITIONS)
+                and not any(w.isdigit() or w in ('text','number') for w in words)
+                and all(len(group)==1 for group in plan.required)):
+            description = ' and '.join(terms)
+            whole = vision.similarity(photos,[description])[:,0] if len(terms)>1 else scores[:,0]
+            classic_joint = classic.mean(1)
+            ensemble = np.stack((whole, scores.mean(1), classic_joint))
+            relative_joint = (ensemble-ensemble.mean(1,keepdims=True))/np.maximum(
+                .007,ensemble.std(1,keepdims=True))
+            # A single-term query gives duplicate columns, so count the context
+            # crops as an independent vote and require both views.
+            limit = min(6,max(1,int(np.sqrt(len(photos))/2)))
+            order = (-ensemble).argsort(axis=1).argsort(axis=1)
+            for i in range(len(photos)):
+                if (whole[i]>=.175 and order[2,i]<limit and min(order[:2,i])<limit
+                        and relative_joint[:,i].mean()>=1.05):
+                    neighbours[i] = min(3.,float(relative_joint[:,i].mean()))
+    if scores is not None:
+        relative = np.clip((scores-scores.mean(0))/np.maximum(scores.std(0),.008), -2, 3)
     result = []
     for i,(meta,vec) in enumerate(photos):
-        e = assess(meta,plan,use_notes)
+        e = assess(meta,plan,use_notes,rarity)
         if scores is not None:
             clauses = [max(float(scores[i,terms.index(t)]) for t in group) for group in plan.required]
             similarity = (min(clauses),sum(clauses)/len(clauses))
         else:
             similarity = (0.,0.)
-        incomplete = False
+        agreement = 0.
+        if scores is not None:
+            agreement = sum(max(float(relative[i,terms.index(t)]) for t in group) for group in plan.required)
+            e['similarities'] = {t:round(float(scores[i,j]),5) for j,t in enumerate(terms)}
+        def plausible(t):
+            colours = set(t.split()).intersection(COLOURS)
+            windows = meta.get('features',{}).get('regions',[])
+            if not colours or not windows:
+                return True
+            return all(any(affinity(c,d['name']) for w in windows for d in w['palette']) for c in colours)
+        strengths = []
         for group in plan.required:
             label=' or '.join(group)
             if label not in e['unverified']:
+                strengths.append(max(e['components'].get(term,.4) for term in group))
                 continue
-            aligned=next((t for t in group if semantic.get(t)==i),None)
+            aligned=next((t for t in group if semantic.get(t)==i and
+                          t not in e['contradictions'] and plausible(t)),None)
             if aligned:
                 e['matched'].append('CLIP visual similarity: '+aligned)
-            else:
-                incomplete=True
+                e['components'][aligned] = .55
+            strengths.append(.55 if aligned else 0.)
+        matched = sum(v>0 for v in strengths)
+        coverage = matched/max(1,len(strengths))
+        supported = coverage==1 or (matched>=2 and coverage>=.5) or (e['direct'] and coverage>=.5)
+        if i in neighbours and not e['contradictions'] and all(map(plausible,terms)):
+            agreement += neighbours[i]
+            if not supported:
+                supported = True
+                e['matched'].append('Similar overall scene in multiple CLIP views')
+                e['unverified'].append('Individual details need visual review')
         category = NONE
-        if not incomplete and not e['conflict'] and e['matched']:
-            # A small distant box is especially prone to confusion even at high model scores.
+        if supported and not e['conflict'] and e['matched']:
             if e['direct'] and e['regionArea'] < .02:
                 e['unverified'].append('Small region: inspect the original image')
             category = STRONG if e['direct'] and not e['unverified'] and all(
                 h.startswith(('DETR','2D')) for h in e['matched']) else POSSIBLE
-        # Ordered evidence tiers, then weakest clause, then mean. No confidence percentages.
-        key = (category==STRONG,category==POSSIBLE,not e['conflict'],len(e['matched']),e['regionArea'],*similarity)
+        # Never interpret fusion weights or embedding similarities as probabilities.
+        e['coverage'] = round(coverage, 4)
+        fusion = (sum(strengths) + .24*agreement + .45*coverage + .2*e['relationshipVerified']
+                  - .5*len(e['contradictions']) + 3*similarity[1] + similarity[0])
+        key = (category==STRONG,category==POSSIBLE,not e['conflict'],fusion,e['regionArea'])
         result.append((key,dict(id=meta['id'],score=round(similarity[1],5),category=category,
                       accepted=category==STRONG,evidence=e,indexVersion=meta.get('indexVersion','legacy'))))
     return [r for _,r in sorted(result,key=lambda pair:pair[0],reverse=True)]
@@ -302,7 +446,12 @@ def response(ranked, clients=None):
     rest = [r for r in ranked if r not in shown]
     message = "No matching photograph found."
     if shown:
-        message = f"{len(shown)} photographs to review. Check the evidence for each result."
+        strong = sum(r.get('category')==STRONG for r in shown)
+        possible = sum(r.get('category')==POSSIBLE for r in shown)
+        message = f"{len(shown)} photograph{'s' if len(shown)!=1 else ''} to review."
+        if possible:
+            message += f" {strong} strong, {possible} possible. Check the evidence."
+
     return dict(kind='visual',text=message,photos=shown,morePhotos=rest,clients=clients or [],calibrated=False)
 
 def followup(q,ctx,s,ranker):

@@ -52,3 +52,6 @@ token.json
 *.osm
 *.pbf
 *.gpx
+
+# Private local library snapshots and launch configuration
+/local-libraries/

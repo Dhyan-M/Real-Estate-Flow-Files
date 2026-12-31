@@ -24,3 +24,13 @@
   .ff-evidence[open] > div { animation:ff-appear .18s ease }
   @keyframes ff-appear { from { opacity:0; transform:translateY(-3px) } }
 }
+
+.ff-result-meta, .ff-result-actions { display:flex; gap:6px 12px; flex-wrap:wrap; align-items:center; margin:8px 0 }
+.ff-result-meta { font-size:13px; overflow-wrap:anywhere }
+.ff-result-actions button { min-height:38px; font-size:13px; margin:0 }
+.ff-search-item { padding-block:12px; border-bottom:1px solid #899fa54d; min-width:0 }
+.ff-search-item .result { text-align:left; width:100%; overflow-wrap:anywhere }
+.ff-search-item .result div { min-width:0 }
+[data-theme=dark] :is(.ff-evidence,.ff-empty) { background:#162f3d; border-color:#395466; color:#ebf7fa }
+[data-theme=dark] .ff-evidence :is(summary,.ff-hit) { color:#80ebd1 }
+[data-theme=dark] .ff-tags span { color:#b7f6e7; background:#244852 }

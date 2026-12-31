@@ -321,6 +321,7 @@ export default function Import({
     updateProgress();
     for (let { file, m } of items) {
       try {
+        updateProgress("Uploading photograph");
         let key = await send("add", file, m),
           r = "pending";
         while (r === "pending") {

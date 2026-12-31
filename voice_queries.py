@@ -26,8 +26,28 @@ def number(text):
     return str(total + group)
 
 
+def split_spoken_relation(word):
+    """Recover a merged noun/preposition only when a location word is phonetically close."""
+    from difflib import SequenceMatcher
+    for noun in ('vehicle','truck','car','bus','bike','tree','gate','wall','fence','pole','tank','house'):
+        if word.startswith(noun):
+            tail=word[len(noun):]
+            if len(tail)<3:
+                break
+            for relation in ('near','beside','behind','above','below','inside','outside','along'):
+                if (phonetic(re.sub('c(?=[iey])', 's', tail))==phonetic(relation) and
+                        SequenceMatcher(None,tail,relation).ratio()>=.55):
+                    return noun+' '+relation
+    return word
+
+
 def normalize_voice(raw, state):
     q = re.sub(r'\s+', ' ', raw.strip().casefold()).strip('.,?! ')
+    if re.search(r'\b(?:plots?|sites?|land|photos?|pictures?|images?|properties|property)\b',q):
+        # Ignore incomplete introductory clauses before a concrete media request.
+        q=re.sub(r"^(?:i|we|you|they) (?:can|can['’]?t|will|would|should|could) (?=(?:plot|site|photo|image) with )", '', q)
+        protected={w.lower() for c in state.get('clients',[]) for w in c['name'].split()}
+        q = ' '.join(split_spoken_relation(w) if w not in protected else w for w in q.split())
     q = re.sub(r'^(?:wait|actually|hang on|sorry)[, ]+', '', q)
     q = re.sub(r'\s+instead$', '', q)
     q = re.sub(r'\b(?:the )?day before yesterday\b','2 days ago',q)

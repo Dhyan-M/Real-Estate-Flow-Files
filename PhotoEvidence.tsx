@@ -14,6 +14,7 @@ type Photo = {
     extracted: string;
     uncertainty: string;
     hints: { label: string }[];
+    patches?: { colour: string; side: string; band: string }[];
     objects: Region[];
     ocr: { status: string; lines: { text: string; rect: Rect }[] };
   };
@@ -24,7 +25,7 @@ export function PhotoView({ photo, marked }: { photo: Photo; marked: boolean }) 
   const [boxes, show] = useState(false);
   const f = photo.features;
   const regions = [
-    ...(f?.objects || []),
+    ...(f?.objects || []).map(o=>({...o,label:[o.colour,o.label].filter(Boolean).join(" ")})),
     ...(f?.ocr.lines || []).filter(l=>l.text.length>=3 || /\d/.test(l.text)).map(l => ({ rect: l.rect, label: "Text" })),
   ];
   return <>
@@ -53,7 +54,9 @@ export function Evidence({ photo, full=false }: { photo: Photo; full?: boolean }
     {f ? <>
       <strong>{f.summary}</strong>
       <div>{f.detail}</div>
-      <div className="ff-tags">{f.hints.map(h => <span key={h.label}>{h.label}?</span>)}</div>
+      {f.patches?.length ? <div>Colour patches · {f.patches.map(p=>p.colour+" ("+p.side+")").join(" · ")}</div> : null}
+      {!!f.hints.length && <small>Possible scene features · verify in the photograph</small>}
+      <div className="ff-tags">{f.hints.slice(0,full ? 12 : 5).map(h => <span key={h.label}>{h.label}?</span>)}</div>
       <div>Visible text · {f.ocr.lines.filter(l=>l.text.length>=3 || /\d/.test(l.text)).map(l=>l.text).join(" / ") ||
         (f.ocr.status==="read" ? "None legible" : f.ocr.status)}</div>
       <small>{f.uncertainty}</small>

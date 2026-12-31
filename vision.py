@@ -52,7 +52,11 @@ def similarity(photos,terms):
  return scores
 
 def pixels(im,m,s):
- return ((np.asarray(im)/255-m)/s).astype('float32').transpose(2,0,1)[None]
+ x=np.asarray(im,dtype=np.float64)
+ x/=255
+ x-=m
+ x/=s
+ return x.astype('float32').transpose(2,0,1)[None]
 def vector(im):
  x=pixels(ImageOps.fit(im,(224,224),Image.Resampling.BICUBIC),[.48145466,.4578275,.40821073],[.26862954,.26130258,.27577711])
  vec=norm(clip.run(None,{'pixel_values':x})[0][0])

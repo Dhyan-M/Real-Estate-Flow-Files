@@ -4,6 +4,7 @@ import argparse
 import ctypes
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import statistics
@@ -38,7 +39,15 @@ def average(values):
 def metrics(cases):
     positives=[(ids,expected) for ids,expected in cases if expected]
     negatives=[ids for ids,expected in cases if not expected]
+    def dcg(ids, truth):
+        return sum(1/math.log2(i+2) for i,k in enumerate(ids[:10]) if k in truth)
     return dict(positive=len(positives),negative=len(negatives),
+        precision1=average([bool(ids and ids[0] in truth) for ids,truth in positives]),
+        recall3=average([len(set(ids[:3])&truth)/len(truth) for ids,truth in positives]),
+        recall10=average([len(set(ids[:10])&truth)/len(truth) for ids,truth in positives]),
+        nDCG10=average([dcg(ids,truth)/dcg(list(truth),truth) for ids,truth in positives]),
+        falseNegativeRate=average([not set(ids).intersection(truth) for ids,truth in positives]),
+        incorrectZeroRate=average([not ids for ids,truth in positives]),
         recall1=average([len(set(ids[:1])&expected)/len(expected) for ids,expected in positives]),
         recall5=average([len(set(ids[:5])&expected)/len(expected) for ids,expected in positives]),
         precision5=average([len(set(ids[:5])&expected)/5 for ids,expected in positives]),
@@ -76,6 +85,7 @@ def evaluate(manifest, folder, split):
     data=spec[split]
     start=time.perf_counter()
     ids={}
+    cpu=time.process_time()
     for name,path in zip(data['images'],paths[split]):
         raw=path.read_bytes()
         info=server.inspect(raw)
@@ -85,7 +95,7 @@ def evaluate(manifest, folder, split):
             raise ValueError('Duplicate fixture')
     index_time=time.perf_counter()-start
     reverse={v:k for k,v in ids.items()}
-    output=dict(images=len(ids),indexSeconds=round(index_time,3),secondsPerImage=round(index_time/len(ids),3))
+    output=dict(pythonIndexCpuSeconds=round(time.process_time()-cpu,3),images=len(ids),indexSeconds=round(index_time,3),secondsPerImage=round(index_time/len(ids),3))
     from vision import embed,scene_query,background
     for version in ('v2','v3'):
         for fn in (embed,scene_query,background):

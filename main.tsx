@@ -369,7 +369,7 @@ function App() {
     );
   }
 
-  async function search(e, query = q, fromVoice = false) {
+  async function search(e, query = q, fromVoice = false, seed = "") {
     e.preventDefault();
     if (!query.trim()) {
       hits(null);
@@ -381,7 +381,7 @@ function App() {
     searchAbort.current?.abort();
     const controller=searchAbort.current=new AbortController();
     const seq = ++searchSequence.current;
-    const session = {...context, geo:geoContext.current, thread:thread.current, voice:fromVoice, responseLanguage:fromVoice?v.o.reply:"auto"};
+    const session = {...context, ...(seed ? {photo:seed,visualIds:[seed]} : {}), geo:geoContext.current, thread:thread.current, voice:fromVoice, responseLanguage:fromVoice?v.o.reply:"auto"};
     busy("Checking records…");
     type(query);
     try {
@@ -1164,7 +1164,7 @@ function App() {
                   setAnswer({
                     ...answer,
                     morePhotos: [],
-                    text: "Showing every photo within your filters, ordered by visual similarity and landmark notes. Lower results may be unrelated.",
+                    text: "Showing every photograph within the record filters. Lower-ranked photographs may be unrelated.",
                   });
                 }}
               >
@@ -1180,7 +1180,7 @@ function App() {
                 },
                 c = client(m.client || s.client || m.referenceClients?.[0]);
               return (
-                <section key={m.id}>
+                <section key={m.id} className="ff-search-item">
                   <button
                     className="result"
                     onClick={() => open("Photograph", m)}
@@ -1193,12 +1193,12 @@ function App() {
                     />
                     <div>
                       <strong>
-                        {c?.name || "Unassigned"} · {s.id}
+                        {c?.name || "Unassigned"} · {site(m.site) ? s.id : "No confirmed parcel"}
                       </strong>
                       {site(m.site) ? (
                         badge(s)
                       ) : (
-                        <small>Listing reference · approximate location</small>
+                        <small>{m.ref ? "Listing reference · approximate location" : m.origin || "Location unverified"}</small>
                       )}
                       <small>
                         {m.score == null
@@ -1210,6 +1210,11 @@ function App() {
                       {m.demoReference && <small>Fictional demo client interest · parcel link unverified</small>}
                     </div>
                   </button>
+                  <div className="ff-result-meta">
+                    <strong>{m.address || "Location unverified"}</strong>
+                    {m.uploadedAt && <span>Uploaded {new Date(m.uploadedAt).toLocaleDateString()}</span>}
+                    {m.date && <span>Captured {String(m.date).slice(0,10)}</span>}
+                  </div>
                   <Evidence photo={m} />
                   <p>
                     {m.landmark && (
@@ -1218,14 +1223,13 @@ function App() {
                         <br />
                       </>
                     )}
-                    {m.address} · {s.name}
-                    <br />
-                    {c?.phone} {c?.email}
-                    <br />
-                    {c?.notes} {m.notes}
+                    {site(m.site) && s.name} {m.notes}
                   </p>
-                  {m.ref && (
-                    <button
+                  <div className="ff-result-actions">
+                  {c && <button className="outline" onClick={()=>open("Client profile",c)}>Open client</button>}
+                  <button className="outline" onClick={e=>search(e,"Find similar photographs",false,m.id)}>Find similar</button>
+                  {m.lat != null && m.lon != null && (
+                    <button className="outline"
                       onClick={() => {
                         close();
                         go("Map");
@@ -1234,7 +1238,7 @@ function App() {
                       }}
                     >
                       <MapPin />
-                      Show approximate location
+                      Show on map
                     </button>
                   )}
                   {site(m.site) && (
@@ -1242,6 +1246,7 @@ function App() {
                       Locate site <ArrowRight />
                     </button>
                   )}
+                  </div>
                 </section>
               );
             })}

@@ -231,7 +231,9 @@ try {
     (await (await fetch(url + "/api/state")).json()).sites[8].status,
     "Reserved",
   );
-  await p.locator(".job button").click();
+  await p.getByRole("button", {name:"View extracted features",exact:true}).waitFor();
+  await p.getByRole("button", {name:"Dismiss indexing summary",exact:true}).click();
+  await p.locator(".job").waitFor({state:"hidden"});
   await title("Upload folder");
   let f = JSON.parse(fs.readFileSync("manifest.json"))[0].file;
   await p
@@ -247,7 +249,9 @@ try {
   assert.equal(after.sites[1].status, "Sold");
   assert.equal(after.sites[1].client, "1");
   assert.equal(after.photos.length, 102);
-  await p.locator(".job button").click();
+  await p.getByRole("button", {name:"View extracted features",exact:true}).waitFor();
+  await p.getByRole("button", {name:"Dismiss indexing summary",exact:true}).click();
+  await p.locator(".job").waitFor({state:"hidden"});
   await p.selectOption('select[aria-label="Focus on a parcel"]', "");
   await p.setViewportSize({ width: 390, height: 844 });
   await p.waitForTimeout(1200);

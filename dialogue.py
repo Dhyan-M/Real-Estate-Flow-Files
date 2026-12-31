@@ -452,6 +452,9 @@ def run(raw,s,rank,ctx,options,root):
                              re.search(r'\b(?:plan|preview|proposal|proposed)\b',q))
             result=None if discard_preview else calendar_conversation.route(q,s,m,bool(ctx.get('thread')),raw)
             if not result and not discard_preview:
+                from visual_intent import route as visual_route
+                result=visual_route(raw,s,m,ctx,rank)
+            if not result and not discard_preview:
                 from inventory_queries import route as inventory
                 result=inventory(raw,q,s,m,ctx)
             if not result and not discard_preview:
