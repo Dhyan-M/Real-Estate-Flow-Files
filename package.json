@@ -4,7 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node test.mjs",
+    "test": "node --test tests/calendar_sync.test.mjs tests/voice_text.test.mjs",
+    "test:smoke": "node test.mjs",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "test:backend": "python -m unittest discover -s tests -v",
